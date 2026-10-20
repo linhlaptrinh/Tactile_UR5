@@ -117,9 +117,9 @@ V_real = ATI_V_real
 # Approach/contact speed: used only for the short press-into-surface and retract
 # moves. Kept slow so the tool eases onto the cone instead of knocking it away.
 # Tune V_approach_real down if the cone still shifts on contact.
-A_approach_sim = 2.5
+A_approach_sim = 8.0
 A_approach_real = 0.2
-V_approach_sim = 1
+V_approach_sim = 3.0
 V_approach_real = 0.1
 
 # Default orientation used when hovering above the cone apex.
@@ -131,6 +131,21 @@ XELA_START_POSE_ROTVEC = np.array([0.0, 3.12, 0.03])
 # Default apex TCP position (m), used when physical_points.csv can't be read.
 ATI_DEFAULT_TCP = np.array([0.002490, -0.513500, 0.21185])
 XELA_DEFAULT_TCP = np.array([-0.000988, -0.514494, 0.21185])
+
+# --- NU sense (vision-based pad, NUsense/) -------------------------------
+# Its tool is SHORTER than the other two: 59.6 mm flange-to-pad instead of
+# 86 mm, so it cannot borrow their start pose - the same TCP would leave the
+# pad 26.4 mm lower than intended.
+#
+# Derived, not jogged: the calibrated apex sits at z = 112.4 mm and the cone
+# axis at (2.8, -509.9) mm in surface_points_base.csv. Adding the usual
+# START_CLEARANCE_M (30 mm) to this TCP puts the pad 30 mm above the apex:
+#     TCP z 172.0 + 30 = 202.0,  pad = 202.0 - 59.6 = 142.4 = apex + 30
+# Re-derive these three numbers if the phantom is ever re-calibrated.
+NUSENSE_DEFAULT_TCP = np.array([0.0028, -0.5099, 0.1720])
+NUSENSE_START_POSE_ROTVEC = np.array([0.0, 3.12, 0.03])   # tool +Z straight down
+NUSENSE_A_real = 0.2      # same as XELA: a large, cabled tool
+NUSENSE_V_real = 0.1
 
 START_CLEARANCE_M = 0.03
 

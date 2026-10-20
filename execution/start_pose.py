@@ -7,8 +7,10 @@ import time
 from pose_utils import (
     START_CLEARANCE_M, apex_start_tcp_pose, pose_str, A_sim, V_sim,
     ATI_A_real, ATI_V_real, XELA_A_real, XELA_V_real,
+    NUSENSE_A_real, NUSENSE_V_real,
     SIM_HOST, REAL_HOST, ATI_START_POSE_ROTVEC, XELA_START_POSE_ROTVEC,
-    ATI_DEFAULT_TCP, XELA_DEFAULT_TCP,
+    NUSENSE_START_POSE_ROTVEC,
+    ATI_DEFAULT_TCP, XELA_DEFAULT_TCP, NUSENSE_DEFAULT_TCP,
 )
 
 # Constants
@@ -36,7 +38,7 @@ while True:
         print("Invalid input. Please type 'sim' or 'real'.")
 
 while True:
-    sensor = input("Select sensor ('xela' or 'ati'): ").strip().lower()
+    sensor = input("Select sensor ('xela', 'ati' or 'nusense'): ").strip().lower()
 
     if sensor == "ati":
         ROTVEC = ATI_START_POSE_ROTVEC
@@ -54,8 +56,17 @@ while True:
         if A is None:
             A, V = XELA_A_real, XELA_V_real
         break
+    elif sensor == "nusense":
+        # The NU sense tool is 59.6 mm flange-to-pad, not 86 mm, so it needs
+        # its own start TCP - see NUSENSE_DEFAULT_TCP in pose_utils.py.
+        ROTVEC = NUSENSE_START_POSE_ROTVEC
+        DEFAULT_TCP = NUSENSE_DEFAULT_TCP
+        USE_CSV = False
+        if A is None:
+            A, V = NUSENSE_A_real, NUSENSE_V_real
+        break
     else:
-        print("Invalid input. Please type 'xela' or 'ati'.")
+        print("Invalid input. Please type 'xela', 'ati' or 'nusense'.")
 
 
 def main():

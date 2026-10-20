@@ -7,8 +7,10 @@ import time
 from pose_utils import (
     START_CLEARANCE_M, apex_start_tcp_pose, pose_str, A_sim, V_sim,
     ATI_A_real, ATI_V_real, XELA_A_real, XELA_V_real,
+    NUSENSE_A_real, NUSENSE_V_real,
     SIM_HOST, REAL_HOST, ATI_START_POSE_ROTVEC, XELA_START_POSE_ROTVEC,
-    ATI_DEFAULT_TCP, XELA_DEFAULT_TCP,
+    NUSENSE_START_POSE_ROTVEC,
+    ATI_DEFAULT_TCP, XELA_DEFAULT_TCP, NUSENSE_DEFAULT_TCP,
 )
 
 
@@ -30,7 +32,7 @@ def main():
             print("Invalid input. Please type 'sim' or 'real'.")
 
     while True:
-        sensor = input("Select sensor ('xela' or 'ati'): ").strip().lower()
+        sensor = input("Select sensor ('xela', 'ati' or 'nusense'): ").strip().lower()
 
         if sensor == "ati":
             rotvec = ATI_START_POSE_ROTVEC
@@ -50,8 +52,16 @@ def main():
             if A is None:
                 A, V = XELA_A_real, XELA_V_real
             break
+        elif sensor == "nusense":
+            # 59.6 mm flange-to-pad instead of 86 mm, so its own start TCP.
+            rotvec = NUSENSE_START_POSE_ROTVEC
+            default_tcp = NUSENSE_DEFAULT_TCP
+            use_csv = False
+            if A is None:
+                A, V = NUSENSE_A_real, NUSENSE_V_real
+            break
         else:
-            print("Invalid input. Please type 'xela' or 'ati'.")
+            print("Invalid input. Please type 'xela', 'ati' or 'nusense'.")
 
     PORT = 30003
 

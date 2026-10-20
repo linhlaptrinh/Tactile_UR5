@@ -1,0 +1,144 @@
+#!/usr/bin/env python3
+"""Everything specific to the NU sense vision-based tactile sensor.
+
+One file so that a change of tooling is a change in one place. Nothing here
+is read by the ATI or XELA branches, and nothing here reads from them.
+
+WHAT THIS SENSOR IS
+A flat silicone pad with a printed grid, and a camera inside looking at that
+grid from behind. Pressing it against something deforms the grid; the
+measurement is the IMAGE of that deformation, not a force. So:
+
+  * there is no force signal to stop a press with. The press is POSITION
+    controlled and open loop, like the ATI sweep - nothing but the robot's
+    own protective stop and the operator's hand will stop it.
+  * the measurement needs a REFERENCE image of the undeformed grid for every
+    touch, the same way the XELA runs take a fresh baseline per pose.
+
+GEOMETRY, AND WHY THE PRESS DEPTH IS NOT THE ATI ONE
+Flange to the silicone face: 59.6 mm (from CAD, confirmed with callipers) -
+26.4 mm SHORTER than the 86 mm both existing tools use.
+
+The ATI sweep presses 15 mm past the nominal surface. That number does not
+carry over. A 0.7 mm point tip pushing 15 mm into silicone is a local
+indentation; a 45 x 55 mm flat plate pushing 15 mm into a 60 mm phantom is
+crushing the whole thing. Measured against the calibrated surface:
+
+    contact height   phantom radius there   left at 5 mm / 10 mm / 15 mm
+    h = 47.6 mm            14.9 mm             9.9 /  4.9 / -0.1  <- through
+    h = 36.4 mm            21.8 mm            16.8 / 11.8 /  6.8     the axis
+
+At 15 mm the plate would pass through the phantom's axis at the upper point.
+The contact patch tells the same story - estimated diameter sqrt(2*R*d):
+
+    at h = 47.6 mm:  3 mm -> 19 mm,  5 mm -> 24 mm,  10 mm -> 35 mm
+    at h = 36.4 mm:  3 mm -> 23 mm,  5 mm -> 30 mm,  10 mm -> 42 mm
+
+The pad is 45 mm across, so past about 5 mm the whole pad is loaded and the
+touch stops being a local measurement at all. Hence the 3 mm default.
+MAX_PRESS_DEPTH_MM stays at the 12 mm the gel is rated for, as a ceiling, not
+as a target.
+"""
+
+import os
+
+import numpy as np
+
+# --- the pad -------------------------------------------------------------
+# PAD_LONG lies along the CIRCUMFERENCE, PAD_SHORT down the strip. That is
+# the safer of the two orientations: the pad edge hangs below the contact
+# point by half its slant-direction size, so putting the SHORT edge down the
+# slant keeps the lowest corner 10.8 mm above the holder rim instead of
+# 6.9 mm. It also matches the XELA convention (long edge circumferential).
+PAD_LONG_MM = 55.0          # along the circumference -> tool +Y
+PAD_SHORT_MM = 45.0         # down the strip          -> tool +X
+
+# Flange to silicone face, along tool +Z. The single most important number
+# here: every contact point is computed as TCP + R @ TOOL_TIP_OFFSET.
+TOOL_TIP_OFFSET = np.array([0.0, 0.0, 0.0596])
+
+# --- the press -----------------------------------------------------------
+PRESS_DEPTH_MM = 3.0        # past the calibrated surface - see the docstring
+MAX_PRESS_DEPTH_MM = 12.0   # absolute ceiling (gel travel), never a target
+# Refuse a depth that would eat more than this fraction of the phantom's
+# local radius. At the upper point the radius is only 14.9 mm, so 0.35 caps
+# that pose near 5 mm however large PRESS_DEPTH_MM is set.
+MAX_DEPTH_FRACTION_OF_RADIUS = 0.35
+
+APPROACH_STANDOFF_MM = 15.0  # hover this far off the surface before pressing
+
+# --- tool tilt -----------------------------------------------------------
+# The ATI and XELA generators tilt the tool 7 deg (high) to 14 deg (low)
+# toward vertical, to keep the holder clear of the phantom. For a FLAT pad
+# that tilt is actively harmful: it drops the leading edge below the centre
+# by (half the pad) * sin(tilt), which on a 45 mm pad is 3.9 mm at 10 deg and
+# 5.4 mm at 14 deg. Pressing 3 mm with that tilt loads ONLY the edge - the
+# middle of the grid, which is what the camera resolves best, never touches.
+#
+# 0 lays the pad on the local tangent plane, so contact is central and
+# symmetric. It costs holder clearance, measured at the full press depth:
+#     7-14 deg  9.1 mm clear, edge-only contact
+#      5 deg    7.2 mm clear, centre contacts
+#      0 deg    6.4 mm clear, pad flat on the surface   <- chosen
+# 6.4 mm still clears the 5 mm margin. Raise this to 5 if a particular
+# phantom or holder needs the extra room.
+TILT_DEG = 0.0
+
+# --- the grid ------------------------------------------------------------
+N_STRIPS = 5                # vertical strips, evenly spaced over ARC_DEG
+N_POINTS = 2                # per strip: one high, one low
+
+# All the way round: the whole phantom gets measured. The wrist does not
+# wind up over a full turn because flip_wrist uses the pad's own 180 deg
+# symmetry to pick the flip that keeps J6 nearest neutral - the same trick
+# make_xela_strip_poses.py uses, and it lands in the same place:
+#     XELA strips  J6 -69.4..81.8   net +69 deg  (0.19 turns)
+#     NU sense     J6 -79.9..87.0   net +89 deg  (0.25 turns)
+# --arc 180 sweeps half the phantom instead, if a cable ever needs it.
+ARC_DEG = 360.0
+
+TOP_HEIGHT_FRACTION = 0.90  # upper point.
+                            # 0.85 put the two points on a strip only 13 mm
+                            # apart, which on a pad this size is nearly the
+                            # same patch twice. 0.90 opens that to 17 mm.
+                            # NOT 1.0: at the apex every strip converges on
+                            # the same ~7 mm radius and five of the ten
+                            # touches collapse into one measurement.
+MIN_HEIGHT_FRACTION = 0.65  # lower point - set by the holder, not the phantom
+
+# --- holder clearance ----------------------------------------------------
+HOLDER_RIM_MM = 8.0         # measured: holder rim above the base of the egg
+EDGE_MARGIN_MM = 5.0        # lowest pad corner must clear the rim by this
+
+# --- motion --------------------------------------------------------------
+# ~180 g with a cable, so the XELA speeds rather than the ATI ones.
+A_REAL = 0.2                # rad/s^2, joint moves
+V_REAL = 0.1                # rad/s
+TRANSIT_LIFT_M = 0.05       # lift before moving between points on a strip
+STRIP_CHANGE_LIFT_M = 0.11  # lift before swinging to the next strip
+# Half a turn either way. The grid this generator produces peaks at 87 deg,
+# so 180 leaves a factor of two of headroom while still refusing anything
+# that would put a genuine half-turn of twist into the camera cable. The
+# previous 300 was arbitrary and would have passed grids that wind up badly.
+MAX_J6_DEG = 180.0
+
+SETTLE_S = 3.0              # before the reference image, so the gel has
+                            # recovered from the previous press
+DWELL_S = 1.0               # held at depth while the measurement frame is taken
+
+# --- camera --------------------------------------------------------------
+CAMERA_INDEX = 0            # /dev/video0. --camera N to override.
+CLIP_FPS = 30.0             # used for the .mp4 container; actual grab rate
+                            # is whatever the camera gives and is recorded
+                            # per frame in frames.csv
+# Stills are PNG (lossless) because they ARE the measurement - JPEG/mp4
+# compression smears exactly the grid edges the analysis will track. The clip
+# is mp4 because it is context, not data.
+STILL_EXT = ".png"
+
+# --- paths ---------------------------------------------------------------
+THIS_DIR = os.path.dirname(os.path.abspath(__file__))
+REPO_ROOT = os.path.dirname(THIS_DIR)
+DATA_DIR = os.path.join(THIS_DIR, "data")
+POSES_CSV = os.path.join(REPO_ROOT, "data", "nusense_poses.csv")
+FIGURE_PNG = os.path.join(REPO_ROOT, "figures", "nusense_poses.png")

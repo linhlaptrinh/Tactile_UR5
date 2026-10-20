@@ -21,6 +21,13 @@ figures/*_press_force_on_cone.png
 # Tracked on purpose: the sampled STL surface (Step 1 output, small and
 # deterministic from cone.STL).
 !data/surface_points.csv
+# NUsense recordings are NOT tracked. This sensor records IMAGES, not numbers:
+# one 10-touch run writes ~74 MB of stills and clips, and the *.csv rule above
+# does not catch .png or .mp4. Two runs were committed before this rule existed
+# (121 MB, still in history) - that is why .git is 336 MB rather than 292 MB.
+# Keep the recordings local and move them by other means, as cone_data does.
+NUsense/data/
+
 # ur5_tactile_data recordings are NOT tracked: trajectory CSVs run tens of MB
 # each (one hit GitHub's 50 MB warning threshold), so they stay local/synced
 # via sync_cone_data.sh rather than committed.

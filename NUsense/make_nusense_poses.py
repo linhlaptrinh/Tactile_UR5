@@ -45,8 +45,12 @@ sys.path.insert(0, _THIS_DIR)
 import paths
 from pose_utils import (rotvec_to_matrix, contact_to_tcp_position,
                         approach_and_press_poses, ur5_ik_near, UR5_IK_SEED,
-                        MIN_ORIENTATION_TILT_DEG, MAX_ORIENTATION_TILT_DEG)
+                        MIN_ORIENTATION_TILT_DEG, MAX_ORIENTATION_TILT_DEG,
+                        apex_start_tcp_pose, START_CLEARANCE_M,
+                        NUSENSE_START_POSE_ROTVEC, NUSENSE_DEFAULT_TCP)
 from generate_side_strip_poses import perpendicular_basis
+from pose_utils import _ur5_dh
+import collision
 import nusense_config as cfg
 
 
@@ -72,7 +76,8 @@ def pad_corners(centre, rotvec):
 
 
 def build(surface_csv, matrix_path, n_strips, heights, press_depth_mm,
-          approach_mm, fixed_tilt_deg=None, arc_deg=360.0):
+          approach_mm, fixed_tilt_deg=None, arc_deg=360.0,
+          offset_deg=0.0):
     """One row per (strip, point), ordered strip by strip, top point first."""
     df = pd.read_csv(surface_csv)
     pts = df[["x", "y", "z"]].to_numpy()
@@ -104,6 +109,9 @@ def build(surface_csv, matrix_path, n_strips, heights, press_depth_mm,
         angles = np.linspace(0.0, 360.0, n_strips, endpoint=False)
     else:
         angles = np.linspace(0.0, arc_deg, n_strips, endpoint=True)
+    # Where the ring of strips starts. Not cosmetic: it decides whether the
+    # arm can fold out of the tool's way - see STRIP_OFFSET_DEG.
+    angles = (angles + offset_deg) % 360.0
 
     rows = []
     for s, a in enumerate(angles):
@@ -230,6 +238,61 @@ def flip_wrist(out, approach_mm):
                               tip_offset=cfg.TOOL_TIP_OFFSET)):
             new.at[i, c] = val
     return new, np.degrees(np.array(before)), np.degrees(np.array(after))
+
+
+PATH_SAMPLES = 60
+
+
+def start_joints(out):
+    """Arm configuration at the start pose execution/start_pose.py leaves.
+
+    Solved seeded from the FIRST pose of the grid, because that is the
+    configuration family the run has to be in - the start pose is only
+    useful if the arm can get from it to pose 1 without reconfiguring.
+    """
+    start = np.asarray(apex_start_tcp_pose(
+        clearance_m=START_CLEARANCE_M, rotvec=NUSENSE_START_POSE_ROTVEC,
+        default_tcp=NUSENSE_DEFAULT_TCP, use_csv=False), dtype=float)
+    row = out.iloc[0]
+    seed = np.array([row[f"q{j+1}"] for j in range(6)], dtype=float)
+    if any(np.isnan(seed)):
+        seed = UR5_IK_SEED
+    q, ok = ur5_ik_near(start, seed)
+    return q if ok else None
+
+
+def check_arm_clearance(out, start_q, min_clear_mm):
+    """Does the tool clear the ARM, at every pose AND along every move?
+
+    Replaces an earlier avoid_self_collision() that moved a colliding pose
+    onto a different arm configuration. That worked at the poses and failed
+    between them: the rescued poses sat in the opposite configuration family,
+    and a movej is a straight line in JOINT space, so the transit into and
+    out of them swept the plate through the wrist housings - clear at both
+    ends, -31 mm in the middle. Checking poses is not checking paths.
+
+    There is no rescue here on purpose. The strip offset is chosen so the
+    whole grid lives in one configuration family (see STRIP_OFFSET_DEG), and
+    if a grid ever leaves that family this refuses rather than papering over
+    it with a configuration jump that cannot be travelled to.
+    """
+    qs = [np.array([row[f"q{j+1}"] for j in range(6)], dtype=float)
+          for _, row in out.iterrows()
+          if not any(pd.isna(row[f"q{j+1}"]) for j in range(6))]
+    poses, legs = [], []
+    for i, q in enumerate(qs):
+        g, where = collision.clearance(q, _ur5_dh)
+        poses.append((i + 1, g * 1000.0, where))
+    chain = ([start_q] if start_q is not None else []) + qs
+    names = ([f"start->1"] if start_q is not None else []) + \
+            [f"{i}->{i+1}" for i in range(1, len(qs))]
+    for name, a, b in zip(names, chain[:-1], chain[1:]):
+        worst = min(collision.clearance(a + t * (b - a), _ur5_dh)[0]
+                    for t in np.linspace(0.0, 1.0, PATH_SAMPLES))
+        legs.append((name, worst * 1000.0))
+    ok = (all(g >= min_clear_mm for _, g, _ in poses)
+          and all(g >= min_clear_mm for _, g in legs))
+    return poses, legs, ok
 
 
 def safety_report(out, surface_csv, press_depth_mm, holder_rim_mm):
@@ -367,6 +430,10 @@ def plot(out, surface_csv, press_depth_mm, path, holder_rim_mm, show=False):
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--strips", type=int, default=cfg.N_STRIPS)
+    ap.add_argument("--offset", type=float, default=cfg.STRIP_OFFSET_DEG,
+                    help="rotate the whole ring of strips by this many "
+                         "degrees (default %(default)s). Decides whether the "
+                         "arm clears itself - see STRIP_OFFSET_DEG.")
     ap.add_argument("--arc", type=float, default=cfg.ARC_DEG,
                     help="spread the strips over this many degrees "
                          "(default %(default)s - half the phantom). 360 goes "
@@ -405,7 +472,7 @@ def main():
 
     heights = [a.top_height, a.min_height]
     out = build(surface, matrix, a.strips, heights, a.press_depth,
-                a.approach, a.tilt, a.arc)
+                a.approach, a.tilt, a.arc, a.offset)
 
     print(f"grid         : {a.strips} strips x {len(heights)} points = "
           f"{len(out)} touches over {a.arc:.0f} deg of the phantom")
@@ -431,6 +498,29 @@ def main():
             print(f"\n*** REFUSING TO WRITE: J6 goes past "
                   f"{cfg.MAX_J6_DEG:.0f} deg - the camera cable would wind up.")
             return
+
+    # Self-collision, at the poses AND along every movej between them.
+    print(f"\nchecking the tool against the arm, poses and paths "
+          f"(need {cfg.MIN_LINK_CLEARANCE_MM:.0f} mm) ...")
+    q_start = start_joints(out)
+    poses_g, legs_g, clear_ok = check_arm_clearance(
+        out, q_start, cfg.MIN_LINK_CLEARANCE_MM)
+    print("    pose | clearance            move        | clearance")
+    for k in range(max(len(poses_g), len(legs_g))):
+        left = (f"     {poses_g[k][0]:2d}  | {poses_g[k][1]:6.1f} mm"
+                if k < len(poses_g) else " " * 22)
+        right = (f"   {legs_g[k][0]:10s} | {legs_g[k][1]:6.1f} mm"
+                 if k < len(legs_g) else "")
+        print(left + right)
+    worst = min([g for _, g, _ in poses_g] + [g for _, g in legs_g])
+    print(f"    worst anywhere: {worst:.1f} mm")
+    if not clear_ok:
+        print(f"\n*** REFUSING TO WRITE: the tool comes within "
+              f"{worst:.1f} mm of the arm.")
+        print("    Change --offset: the grid has to sit in one arm "
+              "configuration, and only\n    some offsets do. 52 deg works "
+              "for 3 strips; 0 deg does not.")
+        return
 
     rep = safety_report(out, surface, a.press_depth, a.holder_rim)
     print(f"\nholder       : rim {a.holder_rim:.0f} mm above the base of the egg")

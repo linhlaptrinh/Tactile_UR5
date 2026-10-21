@@ -137,15 +137,20 @@ XELA_DEFAULT_TCP = np.array([-0.000988, -0.514494, 0.21185])
 # 86 mm, so it cannot borrow their start pose - the same TCP would leave the
 # pad 26.4 mm lower than intended.
 #
-# Derived, not jogged: the calibrated apex sits at z = 112.4 mm and the cone
-# axis at (2.8, -509.9) mm in surface_points_base.csv. Adding the usual
-# START_CLEARANCE_M (30 mm) to this TCP puts the pad 30 mm above the apex:
-#     TCP z 172.0 + 30 = 202.0,  pad = 202.0 - 59.6 = 142.4 = apex + 30
-# Re-derive these three numbers if the phantom is ever re-calibrated.
-NUSENSE_DEFAULT_TCP = np.array([0.0028, -0.5099, 0.1720])
-NUSENSE_START_POSE_ROTVEC = np.array([0.0, 3.12, 0.03])   # tool +Z straight down
-NUSENSE_A_real = 0.2      # same as XELA: a large, cabled tool
-NUSENSE_V_real = 0.1
+# The SAME start pose as XELA, deliberately aliased rather than copied so the
+# two cannot drift apart. Both tools park the arm in one place above the
+# phantom, and sharing it means one pose to verify instead of two.
+#
+# It suits the NU sense tool better than the pose derived for it earlier:
+# that one was computed to put the pad exactly 30 mm over the apex, the bare
+# minimum the runner accepts. Because the NU sense tool is 77.1 mm long
+# rather than XELA's 86 mm, the same TCP leaves the pad 52.3 mm clear - more
+# room, and the arm lands in the same configuration family (base -78 deg) as
+# the whole touch grid, so start -> pose 1 needs no reconfiguration.
+NUSENSE_DEFAULT_TCP = XELA_DEFAULT_TCP
+NUSENSE_START_POSE_ROTVEC = XELA_START_POSE_ROTVEC
+NUSENSE_A_real = 0.2     # same as XELA: a large, cabled tool
+NUSENSE_V_real = 0.5
 
 START_CLEARANCE_M = 0.03
 

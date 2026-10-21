@@ -55,7 +55,21 @@ PAD_SHORT_MM = 45.0         # down the strip          -> tool +X
 
 # Flange to silicone face, along tool +Z. The single most important number
 # here: every contact point is computed as TCP + R @ TOOL_TIP_OFFSET.
-TOOL_TIP_OFFSET = np.array([0.0, 0.0, 0.0596])
+#
+# 77.1 = 33.5 (flange to the top of the adapter plate) + 43.6 (plate to the
+# silicone face). An earlier version used 59.6, which was the plate-to-
+# silicone distance alone - it left out the plate entirely. Because this
+# press is open loop, that 17.5 mm went straight into the indentation: a
+# commanded 3 mm press would have driven 20.5 mm into the phantom, past the
+# 12 mm the gel is rated for. It also put the start pose 17.5 mm lower than
+# intended, which is why run_nusense_touch refused to start after
+# execution/start_pose.py.
+TOOL_TIP_OFFSET = np.array([0.0, 0.0, 0.0771])
+
+# --- self-collision ------------------------------------------------------
+# The adapter plate reaches 70 mm from the tool axis and the arm is not
+# always out of its way. See collision.py.
+MIN_LINK_CLEARANCE_MM = 20.0
 
 # --- the press -----------------------------------------------------------
 PRESS_DEPTH_MM = 3.0        # past the calibrated surface - see the docstring
@@ -85,7 +99,27 @@ APPROACH_STANDOFF_MM = 15.0  # hover this far off the surface before pressing
 TILT_DEG = 0.0
 
 # --- the grid ------------------------------------------------------------
-N_STRIPS = 5                # vertical strips, evenly spaced over ARC_DEG
+N_STRIPS = 3                # vertical strips, evenly spaced over ARC_DEG
+                            #
+                            # 3, not 5. Five strips cannot be run: at every
+                            # azimuth offset tried, at least one of them puts
+                            # the adapter plate inside the arm, and the only
+                            # offset that clears (54 deg) is a 1-degree spike
+                            # - 53 and 55 both collapse to 10 mm, so it is an
+                            # IK branch artefact, not geometry.
+                            #
+                            # Three is not a loss of coverage. The pad spans
+                            # 55 mm around the circumference while three
+                            # strips sit 45 mm apart at the widest contact
+                            # ring, so the circumference is still covered
+                            # end to end (18% overlap low down, 57% high up).
+                            # What five strips bought was repeat measurements
+                            # of the same silicone, not new surface.
+
+# Rotate the whole ring of strips by this much. With three strips the arm
+# clears itself over a continuous 35-70 deg band (22.6 to 32.5 mm); 52 sits
+# in the middle of it, 17 deg from either edge. At 0 deg the grid collides.
+STRIP_OFFSET_DEG = 52.0
 N_POINTS = 2                # per strip: one high, one low
 
 # All the way round: the whole phantom gets measured. The wrist does not

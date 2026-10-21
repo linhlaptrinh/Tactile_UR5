@@ -28,6 +28,8 @@ figures/*_press_force_on_cone.png
 # Keep the recordings local and move them by other means, as cone_data does.
 NUsense/data/
 
+Xela_sensor/palpation/xela_fixed_depth_EXPLAINED.py 
+
 # ur5_tactile_data recordings are NOT tracked: trajectory CSVs run tens of MB
 # each (one hit GitHub's 50 MB warning threshold), so they stay local/synced
 # via sync_cone_data.sh rather than committed.

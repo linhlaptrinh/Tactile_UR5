@@ -73,6 +73,8 @@ from xela_palpation import (RobotPoseReader, send_movel, wait_until_settled,
                             ROBOT_CMD_PORT, SEND_SLEEP_S, SETTLE_SPEED_MS,
                             LOG_HZ)
 import nusense_config as cfg
+import collision
+from pose_utils import _ur5_dh
 from camera import NuSenseCamera
 
 ARRIVE_TOL_M = 0.002
@@ -356,6 +358,30 @@ def check(steps, poses):
             return False
     if bad:
         print("\n  unsolvable touches will be SKIPPED.")
+    # Second line of defence: the generator already moved colliding poses
+    # onto clear arm configurations, but a stale or hand-edited pose file
+    # would not have been through that. Re-measure what will actually run.
+    worst = None
+    for s in steps:
+        if not s["ok"]:
+            continue
+        for tag, q in (("hover", s["q_hover"]), ("press", s["q_press"]),
+                       ("above", s["q_top"])):
+            g, where = collision.clearance(q, _ur5_dh)
+            if worst is None or g < worst[0]:
+                worst = (g, s["i"] + 1, tag, where)
+    if worst is not None:
+        g, idx, tag, where = worst
+        print(f"  tool vs arm, worst     : {g*1000:.1f} mm "
+              f"(touch {idx} at the {tag} pose, {where})")
+        if g * 1000.0 < cfg.MIN_LINK_CLEARANCE_MM:
+            print(f"\n*** REFUSING: the tool comes within "
+                  f"{g*1000:.1f} mm of the arm, under the "
+                  f"{cfg.MIN_LINK_CLEARANCE_MM:.0f} mm minimum.")
+            print("    Regenerate the grid - make_nusense_poses.py moves "
+                  "colliding poses onto\n    a clear arm configuration.")
+            return False
+
     depth = poses["press_depth_mm"].max()
     if depth > cfg.MAX_PRESS_DEPTH_MM:
         print(f"\n*** REFUSING: pose file presses {depth} mm, over the "

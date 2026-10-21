@@ -442,6 +442,8 @@ def main():
                     help="mm past the calibrated surface (default %(default)s)")
     ap.add_argument("--approach", type=float, default=cfg.APPROACH_STANDOFF_MM,
                     help="hover stand-off in mm (default %(default)s)")
+    ap.add_argument("--points", type=int, default=cfg.N_POINTS,
+                    help="contact points per strip (default %(default)s)")
     ap.add_argument("--top-height", type=float, default=cfg.TOP_HEIGHT_FRACTION)
     ap.add_argument("--min-height", type=float, default=cfg.MIN_HEIGHT_FRACTION)
     ap.add_argument("--holder-rim", type=float, default=cfg.HOLDER_RIM_MM)
@@ -470,7 +472,9 @@ def main():
     print(f"tool offset  : {cfg.TOOL_TIP_OFFSET[2]*1000:.1f} mm flange to pad "
           f"(the other two sensors use 86.0)")
 
-    heights = [a.top_height, a.min_height]
+    # Evenly spaced from the top fraction down to the floor. With three or
+    # more they overlap heavily; that is deliberate, see N_POINTS.
+    heights = list(np.linspace(a.top_height, a.min_height, a.points))
     out = build(surface, matrix, a.strips, heights, a.press_depth,
                 a.approach, a.tilt, a.arc, a.offset)
 

@@ -72,14 +72,30 @@ TOOL_TIP_OFFSET = np.array([0.0, 0.0, 0.0771])
 MIN_LINK_CLEARANCE_MM = 20.0
 
 # --- the press -----------------------------------------------------------
-PRESS_DEPTH_MM = 3.0        # past the calibrated surface - see the docstring
+PRESS_DEPTH_MM = 2.0        # past the calibrated surface - see the docstring
+                            #
+                            # Down from 3 for two reasons. The top point now
+                            # sits at h=0.95 where the phantom radius is only
+                            # 8.6 mm, and 3 mm there is 35% of it - over the
+                            # MAX_DEPTH_FRACTION_OF_RADIUS guard. And a real
+                            # run hit a protective stop from press force, so
+                            # the conservative direction is the right one
+                            # until the images show how much deformation is
+                            # actually needed to read the grid.
 MAX_PRESS_DEPTH_MM = 12.0   # absolute ceiling (gel travel), never a target
 # Refuse a depth that would eat more than this fraction of the phantom's
 # local radius. At the upper point the radius is only 14.9 mm, so 0.35 caps
 # that pose near 5 mm however large PRESS_DEPTH_MM is set.
 MAX_DEPTH_FRACTION_OF_RADIUS = 0.35
 
-APPROACH_STANDOFF_MM = 15.0  # hover this far off the surface before pressing
+APPROACH_STANDOFF_MM = 8.0   # hover this far off the surface before pressing
+                             #
+                             # Down from 15. The press is open loop, so every
+                             # millimetre of approach travel is a millimetre
+                             # that turns into indentation if the phantom is
+                             # bigger than the model. 8 mm still clears the
+                             # surface on this phantom, which is the one the
+                             # ICP calibration was recorded from.
 
 # --- tool tilt -----------------------------------------------------------
 # The ATI and XELA generators tilt the tool 7 deg (high) to 14 deg (low)
@@ -120,7 +136,15 @@ N_STRIPS = 3                # vertical strips, evenly spaced over ARC_DEG
 # clears itself over a continuous 35-70 deg band (22.6 to 32.5 mm); 52 sits
 # in the middle of it, 17 deg from either edge. At 0 deg the grid collides.
 STRIP_OFFSET_DEG = 52.0
-N_POINTS = 2                # per strip: one high, one low
+N_POINTS = 3                # per strip, evenly spaced between the two
+                            # height fractions below. Three rather than two
+                            # because three strips x two points was only six
+                            # touches. They overlap heavily (~90%) - the pad
+                            # spans 45 mm down the strip and the strip is
+                            # 7.8 mm long - so these are repeat measurements
+                            # of nearly the same silicone, not new surface.
+                            # That is the trade accepted to keep the holder
+                            # clearance below.
 
 # All the way round: the whole phantom gets measured. The wrist does not
 # wind up over a full turn because flip_wrist uses the pad's own 180 deg
@@ -131,18 +155,28 @@ N_POINTS = 2                # per strip: one high, one low
 # --arc 180 sweeps half the phantom instead, if a cable ever needs it.
 ARC_DEG = 360.0
 
-TOP_HEIGHT_FRACTION = 0.90  # upper point.
-                            # 0.85 put the two points on a strip only 13 mm
-                            # apart, which on a pad this size is nearly the
-                            # same patch twice. 0.90 opens that to 17 mm.
-                            # NOT 1.0: at the apex every strip converges on
-                            # the same ~7 mm radius and five of the ten
-                            # touches collapse into one measurement.
-MIN_HEIGHT_FRACTION = 0.65  # lower point - set by the holder, not the phantom
+TOP_HEIGHT_FRACTION = 0.95  # upper point, pushed up from 0.90 to lengthen
+                            # the strip. NOT 1.0: at the apex every strip
+                            # converges on the same patch.
+MIN_HEIGHT_FRACTION = 0.80  # lower point - set by the HOLDER, not by the
+                            # phantom, and raised from 0.65 after a real
+                            # collision at that height.
+                            #
+                            # What happened: the pad pressed into the egg,
+                            # the egg compressed, and as it sank the holder
+                            # rim came up to meet the pad edge. The geometry
+                            # check had passed at 6.5 mm of rim clearance -
+                            # computed against the UNDEFORMED surface, which
+                            # is not where the pad ends up once the silicone
+                            # gives. 0.80 leaves 16 mm, enough to absorb that
+                            # compression.
 
 # --- holder clearance ----------------------------------------------------
 HOLDER_RIM_MM = 8.0         # measured: holder rim above the base of the egg
-EDGE_MARGIN_MM = 5.0        # lowest pad corner must clear the rim by this
+EDGE_MARGIN_MM = 15.0       # lowest pad corner must clear the rim by this.
+                            # Was 5, which passed a grid that then collided:
+                            # the margin has to cover how far the egg sinks
+                            # under the pad, not just the rigid geometry.
 
 # --- motion --------------------------------------------------------------
 # ~180 g with a cable, so the XELA speeds rather than the ATI ones.

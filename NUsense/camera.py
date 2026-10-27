@@ -39,6 +39,79 @@ try:
 except ImportError:          # checked once, reported once
     cv2 = None
 
+import glob
+import re
+
+
+def resolve_device(spec, probe_max=12):
+    """Turn a camera spec into (index, description) - or (None, why not).
+
+    WHY THIS EXISTS
+    /dev/videoN is not a stable name. The number is handed out in the order
+    devices enumerate, so the same camera is video0 on one boot and video20
+    on the next, depending on what else is plugged in and when. Hard-coding
+    a number means the run either grabs nothing or, worse, grabs a different
+    camera.
+
+    udev does publish a stable name: /dev/v4l/by-id/usb-<vendor>_<model>_
+    <serial>-video-index0 is a symlink that follows the device, not the
+    enumeration order. That is what this prefers.
+
+    `spec` may be:
+        "auto"          the first by-id capture node, else probe the numbers
+        20 or "20"      that index, used as is
+        "/dev/video20"  that path
+        "NUsense"       any substring of a by-id name - the stable way to
+                        pin one camera when several are attached
+    """
+    BY_ID = "/dev/v4l/by-id"
+
+    def node_index(path):
+        m = re.search(r"/dev/video(\d+)$", os.path.realpath(path))
+        return int(m.group(1)) if m else None
+
+    # A camera usually publishes more than one node: index0 is the one that
+    # streams frames, the others carry metadata and return nothing.
+    def capture_links():
+        return sorted(glob.glob(os.path.join(BY_ID, "*-video-index0"))) or \
+               sorted(glob.glob(os.path.join(BY_ID, "*")))
+
+    if isinstance(spec, int) or (isinstance(spec, str) and spec.isdigit()):
+        return int(spec), f"/dev/video{int(spec)} (chosen by number)"
+
+    if isinstance(spec, str) and spec.startswith("/dev/"):
+        i = node_index(spec)
+        if i is None:
+            return None, f"{spec} is not a video device"
+        return i, f"{spec} -> /dev/video{i}"
+
+    if isinstance(spec, str) and spec != "auto":
+        hits = [l for l in capture_links() if spec.lower() in os.path.basename(l).lower()]
+        if not hits:
+            have = [os.path.basename(l) for l in capture_links()]
+            return None, (f"no camera matching {spec!r}. Present: "
+                          + (", ".join(have) if have else "none"))
+        i = node_index(hits[0])
+        return i, f"{os.path.basename(hits[0])} -> /dev/video{i}"
+
+    # auto
+    links = capture_links()
+    if links:
+        i = node_index(links[0])
+        if i is not None:
+            return i, f"{os.path.basename(links[0])} -> /dev/video{i}"
+    if cv2 is None:
+        return None, "no /dev/v4l/by-id entry and OpenCV is not installed"
+    for i in range(probe_max):
+        if not os.path.exists(f"/dev/video{i}"):
+            continue
+        cap = cv2.VideoCapture(i)
+        ok = cap.isOpened() and cap.read()[0]
+        cap.release()
+        if ok:
+            return i, f"/dev/video{i} (found by probing)"
+    return None, "no camera returned a frame on /dev/video0..%d" % (probe_max - 1)
+
 
 class NuSenseCamera:
     """Background grabber: one thread owns the camera, callers only ask."""
@@ -49,6 +122,7 @@ class NuSenseCamera:
         self.fps = fps
         self.still_ext = still_ext
         self.available = False
+        self.resolved_index = None
         self.width = self.height = 0
         self.reported_fps = 0.0
         self.error = None
@@ -76,15 +150,23 @@ class NuSenseCamera:
             self.error = "opencv-python is not installed (pip install opencv-python)"
             print(f"  [camera] {self.error}")
             return False
-        cap = cv2.VideoCapture(self.index)
+        index, how = resolve_device(self.index)
+        if index is None:
+            self.error = how
+            print(f"  [camera] {self.error}")
+            return False
+        print(f"  [camera] {how}")
+        self.resolved_index = index
+        cap = cv2.VideoCapture(index)
         if not cap.isOpened():
-            self.error = f"could not open camera index {self.index}"
+            self.error = f"could not open /dev/video{index}"
             print(f"  [camera] {self.error}")
             cap.release()
             return False
         ok, frame = cap.read()
         if not ok or frame is None:
-            self.error = f"camera {self.index} opened but returned no frame"
+            self.error = (f"/dev/video{index} opened but returned no frame - "
+                          "on a multi-node camera this is the metadata node")
             print(f"  [camera] {self.error}")
             cap.release()
             return False

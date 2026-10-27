@@ -195,7 +195,16 @@ SETTLE_S = 3.0              # before the reference image, so the gel has
 DWELL_S = 1.0               # held at depth while the measurement frame is taken
 
 # --- camera --------------------------------------------------------------
-CAMERA_INDEX = 0            # /dev/video0. --camera N to override.
+CAMERA = "auto"             # which camera to open. See resolve_device().
+                            #
+                            # "auto" takes the first /dev/v4l/by-id capture
+                            # node, which follows the device rather than the
+                            # enumeration order - the same camera is video0
+                            # one boot and video20 the next, so the number
+                            # is not a name. Give a substring of the by-id
+                            # name to pin one camera when several are
+                            # attached, or a bare number to force one.
+CAMERA_INDEX = CAMERA       # old name, kept so nothing else breaks
 CLIP_FPS = 30.0             # used for the .mp4 container; actual grab rate
                             # is whatever the camera gives and is recorded
                             # per frame in frames.csv

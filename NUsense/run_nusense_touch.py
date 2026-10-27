@@ -475,7 +475,9 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--poses", default=cfg.POSES_CSV)
     ap.add_argument("--limit", type=int, help="first N touches only")
-    ap.add_argument("--camera", type=int, default=cfg.CAMERA_INDEX)
+    ap.add_argument("--camera", default=cfg.CAMERA,
+                    help="'auto', a number, /dev/videoN, or part of a "
+                         "/dev/v4l/by-id name (default %(default)s)")
     ap.add_argument("--no-camera", action="store_true",
                     help="motion only - do not even try to open the camera")
     ap.add_argument("--check", action="store_true",

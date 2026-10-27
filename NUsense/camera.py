@@ -30,7 +30,9 @@ carry empty image paths rather than silently pointing at nothing.
 """
 
 import csv
+import errno
 import os
+import subprocess
 import threading
 import time
 
@@ -113,6 +115,25 @@ def resolve_device(spec, probe_max=12):
     return None, "no camera returned a frame on /dev/video0..%d" % (probe_max - 1)
 
 
+def busy_holder(path):
+    """Which processes hold this device open. '' if none, or if we cannot tell."""
+    for cmd in (["fuser", "-v", path], ["lsof", path]):
+        try:
+            r = subprocess.run(cmd, capture_output=True, text=True, timeout=3)
+        except (FileNotFoundError, OSError, subprocess.SubprocessError):
+            continue
+        # Both exit 0 only when they actually found a holder, and both write
+        # the useful part to a different stream, so take the status first and
+        # only then the text - otherwise lsof's own complaints read as if a
+        # process were holding the node.
+        if r.returncode != 0:
+            continue
+        text = (r.stdout + r.stderr).strip()
+        if text:
+            return text
+    return ""
+
+
 class NuSenseCamera:
     """Background grabber: one thread owns the camera, callers only ask."""
 
@@ -157,9 +178,50 @@ class NuSenseCamera:
             return False
         print(f"  [camera] {how}")
         self.resolved_index = index
-        cap = cv2.VideoCapture(index)
+        path = f"/dev/video{index}"
+
+        # Ask the kernel directly before handing the node to OpenCV.
+        #
+        # WHY: OpenCV walks its backend list and reports each failure in that
+        # backend's own terms, none of which is the real reason. A node that
+        # is merely BUSY produced, in order: a GStreamer "is busy" buried in
+        # a pipeline warning, a V4L2 "can't open camera by index", and an
+        # FFMPEG "index 13 must be less than nb_devices 2" - that last one is
+        # pure noise, because FFMPEG counts its OWN device list and never
+        # meant /dev/video13 at all. One open() here gives the true errno.
+        try:
+            os.close(os.open(path, os.O_RDWR | os.O_NONBLOCK))
+        except OSError as exc:
+            self.error = f"{path}: {exc.strerror}"
+            print(f"  [camera] {self.error}")
+            if exc.errno == errno.EBUSY:
+                who = busy_holder(path)
+                print("  [camera] another process is streaming from it - "
+                      "close Cheese, guvcview, any browser tab using the")
+                print("  [camera] camera, or a crashed earlier run, then retry.")
+                if who:
+                    print("  [camera] holding it:")
+                    for line in who.splitlines():
+                        print(f"  [camera]   {line}")
+                else:
+                    print(f"  [camera] to find it: fuser -v {path}")
+            elif exc.errno in (errno.EACCES, errno.EPERM):
+                print("  [camera] permission denied - you are probably not in "
+                      "the 'video' group:")
+                print("  [camera]   sudo usermod -aG video $USER   "
+                      "(then log out and back in)")
+            return False
+
+        # Pin the V4L2 backend. Left to choose, OpenCV may pick GStreamer or
+        # FFMPEG, and those treat a bare integer as an index into their own
+        # enumeration rather than as /dev/videoN - which is how index 13
+        # became "out of range" on a machine that really does have video13.
+        cap = cv2.VideoCapture(index, cv2.CAP_V4L2)
         if not cap.isOpened():
-            self.error = f"could not open /dev/video{index}"
+            cap.release()
+            cap = cv2.VideoCapture(path)      # last resort: let OpenCV choose
+        if not cap.isOpened():
+            self.error = f"could not open {path}"
             print(f"  [camera] {self.error}")
             cap.release()
             return False
